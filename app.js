@@ -71,16 +71,38 @@ function refreshActiveTab() {
 }
 
 // Real-Time Cloud Synchronization Function
+let reportsLoadedOnce = false;
+let announcementsLoadedOnce = false;
 function initCloudReportsSync() {
   db.collection("hazard_reports").orderBy("createdAt", "desc").onSnapshot((snapshot) => {
+    const previousStatus = {};
+    reports.forEach(r => { previousStatus[r.id] = statusOf(r); });
+
     reports = snapshot.docs.map(doc => ({
       id: doc.id,
       ...doc.data()
     }));
 
+    // Toast when the barangay changes the status of one of MY reports
+    const me = firebase.auth().currentUser;
+    if (me && reportsLoadedOnce) {
+      reports.forEach(r => {
+        const mine = r.userId === me.uid || r.userEmail === me.email;
+        if (mine && previousStatus[r.id] !== undefined && previousStatus[r.id] !== statusOf(r)) {
+          const title = r.title || 'Hazard';
+          const fix = r.statusCorrection && r.statusCorrection.reason;
+          if (fix) showToast('Your report "' + title + '" status was corrected to ' + statusOf(r) + '. Reason: ' + fix, 'warning', 8000);
+          else if (statusOf(r) === 'Resolved') showToast('Your report "' + title + '" has been resolved.', 'success');
+          else showToast('Your report "' + title + '" is now ' + statusOf(r) + '.', 'info');
+        }
+      });
+    }
+    reportsLoadedOnce = true;
+
     filterPersonalReports();
     updateNotifBadge();
     refreshActiveTab();
+    ensurePlaceNames(reports, refreshActiveTab);   // name any report that was saved without a place name
   }, (error) => {
     console.warn("Firestore listener fallback / offline mode active:", error);
   });
@@ -89,6 +111,15 @@ function initCloudReportsSync() {
 // Barangay announcements
 function initAnnouncementsSync() {
   db.collection("announcements").orderBy("createdAt", "desc").limit(50).onSnapshot((snapshot) => {
+    if (announcementsLoadedOnce) {
+      snapshot.docChanges().forEach(ch => {
+        if (ch.type === 'added' && isRecentTs(ch.doc.data().createdAt)) {
+          const a = ch.doc.data();
+          showToast((a.title || 'Barangay announcement') + (a.message ? ': ' + a.message : ''), 'info', 7000);
+        }
+      });
+    }
+    announcementsLoadedOnce = true;
     announcements = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     updateNotifBadge();
     if (currentTab === 'reports') refreshActiveTab();
@@ -100,15 +131,28 @@ function initAnnouncementsSync() {
 // Notices sent privately to this person (for example: the barangay removed their report, with the reason)
 let noticeSets = { byId: {}, byEmail: {} };
 let noticeUnsubs = [];
+let noticeLoaded = {};
+const toastedNotices = new Set();
 
 function initNoticesSync(user) {
   noticeUnsubs.forEach(u => { try { u(); } catch (e) {} });
   noticeUnsubs = [];
   noticeSets = { byId: {}, byEmail: {} };
+  noticeLoaded = {};
   notices = [];
   if (!user) return;
 
   const listen = (key) => (snapshot) => {
+    if (noticeLoaded[key]) {
+      snapshot.docChanges().forEach(ch => {
+        if (ch.type === 'added' && !toastedNotices.has(ch.doc.id) && isRecentTs(ch.doc.data().createdAt)) {
+          toastedNotices.add(ch.doc.id);
+          const n = ch.doc.data();
+          showToast('Your report "' + (n.reportTitle || 'Hazard') + '" was removed. Reason: ' + (n.reason || 'No reason given.'), 'warning', 8000);
+        }
+      });
+    }
+    noticeLoaded[key] = true;
     noticeSets[key] = {};
     snapshot.docs.forEach(d => { noticeSets[key][d.id] = { id: d.id, ...d.data() }; });
     notices = Object.values(Object.assign({}, noticeSets.byId, noticeSets.byEmail));
@@ -203,9 +247,21 @@ function compressBase64(base64Str, maxWidth = 600, quality = 0.6) {
 
 // Colour of a status badge
 function statusBadgeClass(status) {
-  if (status === 'Pending') return 'bg-rose-50 dark:bg-rose-950/80 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-800';
-  if (status === 'In Progress') return 'bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800';
-  return 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800';
+  return statusBadgeCls(status); // shared in baguio-map.js
+}
+
+// The "📍 place" line of a report card. When the report has a map point it opens that point in Google Maps.
+function placeLineHtml(r) {
+  const text = reportPlace(r) || r.location || '';
+  const cls = 'block text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5';
+  if (!hasValidCoords(r)) return `<p class="${cls}">📍 ${escHtml(text)}</p>`;
+  return `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" title="Open in Google Maps" class="${cls} hover:text-blue-600 dark:hover:text-blue-400 hover:underline">📍 ${escHtml(text)} <span class="text-blue-500">↗</span></a>`;
+}
+
+// Small "Google Maps" link shown next to "Show the way"
+function gmapsLinkHtml(r) {
+  if (!hasValidCoords(r)) return '';
+  return `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">Google Maps</a>`;
 }
 
 // One of the signed-in user's own reports (used on Home and on the Profile screen)
@@ -219,11 +275,14 @@ function myReportCardHtml(r) {
           <p class="text-xs font-bold text-slate-900 dark:text-white truncate">${escHtml(r.title)}</p>
           <span class="text-[10px] font-semibold px-2.5 py-0.5 rounded-md border flex-shrink-0 ${statusBadgeClass(status)}">${escHtml(status)}</span>
         </div>
-        <p class="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">📍 ${escHtml(r.location)}</p>
+        ${placeLineHtml(r)}
         <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
         <div class="flex items-center justify-between mt-1.5">
           <span class="text-[10px] text-slate-400">${escHtml(r.date || '')}</span>
-          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Show the way</button>` : ''}
+          <span class="flex items-center gap-3">
+            ${gmapsLinkHtml(r)}
+            ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Show the way</button>` : ''}
+          </span>
         </div>
       </div>
     </div>`;
@@ -231,7 +290,7 @@ function myReportCardHtml(r) {
 
 // ==================== STATUS LIGHTBOX ====================
 // Tap Pending / In Progress / Resolved on Home to see those reports in a full-screen photo viewer
-const LB_COLORS = { 'Pending': '#f59e0b', 'In Progress': '#3b82f6', 'Resolved': '#10b981' };
+const LB_COLORS = STATUS_HEX; // Pending red, In Progress yellow, Resolved green
 let lb = { status: null, list: [], index: 0 };
 
 function openStatusLightbox(status) {
@@ -286,12 +345,13 @@ function renderLightbox() {
           <img src="${escHtml(r.image)}" alt="Report photo" style="display:block;width:100%;max-height:60vh;object-fit:contain;" />
         </div>
         <p style="margin-top:14px;font-size:18px;font-weight:800;color:#fff;">${escHtml(r.title)}</p>
-        <p style="font-size:12px;color:#94a3b8;margin-top:2px;">${escHtml(r.location)}${r.date ? ' • ' + escHtml(r.date) : ''}</p>
+        <p style="font-size:12px;color:#94a3b8;margin-top:2px;">${reportPlace(r) ? '📍 ' + escHtml(reportPlace(r)) + '<br>' : ''}${escHtml(r.location)}${r.date ? ' • ' + escHtml(r.date) : ''}</p>
         ${r.description ? `<p style="font-size:12px;color:#cbd5e1;margin:8px auto 0;max-width:520px;line-height:1.5;">${escHtml(r.description)}</p>` : ''}
         <div style="margin-top:12px;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">
           <span style="font-size:10px;font-weight:700;color:${color};border:1px solid ${color};border-radius:9999px;padding:3px 10px;">${escHtml(lb.status)}</span>
           ${many ? `<span style="font-size:11px;color:#94a3b8;">${lb.index + 1} of ${lb.list.length}</span>` : ''}
           ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" style="font-size:11px;font-weight:700;color:#fff;background:#2563eb;border:0;border-radius:9999px;padding:5px 14px;cursor:pointer;">Show the way</button>` : ''}
+          ${hasValidCoords(r) ? `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" style="font-size:11px;font-weight:700;color:#fff;background:#059669;border-radius:9999px;padding:5px 14px;text-decoration:none;">🗺️ Google Maps</a>` : ''}
         </div>
       ` : `
         <div style="border:3px solid ${color};border-radius:14px;box-shadow:0 0 36px ${color}99;background:#0b1220;padding:56px 20px;">
@@ -318,6 +378,7 @@ function renderHome(container) {
   const resolvedCount = myReports.filter(r => r.status === 'Resolved').length;
 
   const shown = myReports.slice(0, 3);
+  const others = reports.filter(r => !(user && (r.userId === user.uid || r.userEmail === user.email)));
 
   container.innerHTML = `
     <div class="space-y-6 md:space-y-0 md:grid md:grid-cols-12 md:gap-6">
@@ -339,13 +400,13 @@ function renderHome(container) {
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
           <h4 class="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-3">My Report Summary</h4>
           <div class="grid grid-cols-3 gap-2 text-center">
-            <button type="button" onclick="openStatusLightbox('Pending')" class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 cursor-pointer transition hover:scale-105">
-              <div class="text-lg font-black text-amber-600 dark:text-amber-400">${pendingCount}</div>
-              <div class="text-[10px] font-semibold text-amber-700 dark:text-amber-300">Pending</div>
+            <button type="button" onclick="openStatusLightbox('Pending')" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 cursor-pointer transition hover:scale-105">
+              <div class="text-lg font-black text-rose-600 dark:text-rose-400">${pendingCount}</div>
+              <div class="text-[10px] font-semibold text-rose-700 dark:text-rose-300">Pending</div>
             </button>
-            <button type="button" onclick="openStatusLightbox('In Progress')" class="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 cursor-pointer transition hover:scale-105">
-              <div class="text-lg font-black text-blue-600 dark:text-blue-400">${inProgressCount}</div>
-              <div class="text-[10px] font-semibold text-blue-700 dark:text-blue-300">In Progress</div>
+            <button type="button" onclick="openStatusLightbox('In Progress')" class="p-3 rounded-xl bg-yellow-50 dark:bg-yellow-950/40 border border-yellow-300 dark:border-yellow-900/60 cursor-pointer transition hover:scale-105">
+              <div class="text-lg font-black text-yellow-600 dark:text-yellow-400">${inProgressCount}</div>
+              <div class="text-[10px] font-semibold text-yellow-700 dark:text-yellow-300">In Progress</div>
             </button>
             <button type="button" onclick="openStatusLightbox('Resolved')" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 cursor-pointer transition hover:scale-105">
               <div class="text-lg font-black text-emerald-600 dark:text-emerald-400">${resolvedCount}</div>
@@ -376,9 +437,57 @@ function renderHome(container) {
       </div>
 
     </div>
+
+    ${communitySectionHtml(others)}
   `;
 
   if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+// Reports from other residents (shown at the bottom of Home)
+let communityLimit = 10;
+function showMoreCommunity() {
+  communityLimit += 10;
+  refreshActiveTab();
+}
+
+function communityReportCardHtml(r) {
+  const status = statusOf(r);
+  const who = r.userName || 'A resident';
+  return `
+    <div class="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center space-x-4 shadow-md transition-colors">
+      <img src="${escHtml(r.image)}" class="w-16 h-16 object-cover rounded-xl flex-shrink-0 border border-slate-200 dark:border-slate-800" alt="Hazard Photo" />
+      <div class="flex-1 min-w-0">
+        <div class="flex justify-between items-start gap-2">
+          <p class="text-xs font-bold text-slate-900 dark:text-white truncate">${escHtml(r.title)}</p>
+          <span class="text-[10px] font-semibold px-2.5 py-0.5 rounded-md border flex-shrink-0 ${statusBadgeCls(status)}">${escHtml(status)}</span>
+        </div>
+        ${placeLineHtml(r)}
+        <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
+        <div class="flex items-center justify-between mt-1.5 gap-2">
+          <span class="text-[10px] text-slate-400 truncate">👤 ${escHtml(who)}${r.date ? ' · ' + escHtml(r.date) : ''}</span>
+          <span class="flex items-center gap-3 flex-shrink-0">
+            ${gmapsLinkHtml(r)}
+            ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Show the way</button>` : ''}
+          </span>
+        </div>
+      </div>
+    </div>`;
+}
+
+function communitySectionHtml(others) {
+  const shown = others.slice(0, communityLimit);
+  return `
+    <div class="mt-6 space-y-3">
+      <div class="flex justify-between items-center px-1">
+        <h3 class="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">Community Reports</h3>
+        <span class="text-xs text-blue-600 dark:text-blue-400 font-semibold">${others.length} from other residents</span>
+      </div>
+      ${others.length === 0
+        ? '<div class="text-center py-10 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md"><p class="text-xs text-slate-400 italic">No reports from other residents yet.</p></div>'
+        : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${shown.map(communityReportCardHtml).join('')}</div>`}
+      ${others.length > communityLimit ? `<button onclick="showMoreCommunity()" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold py-3 rounded-xl border border-slate-300 dark:border-slate-700 transition cursor-pointer">Show more community reports</button>` : ''}
+    </div>`;
 }
 
 // Screen 2: Submit View
@@ -387,6 +496,7 @@ function renderSubmit(container) {
   capturedImageData = null;
   geoSource = null;
   currentGeoCoords = { ...DEFAULT_COORDS };
+  placeKey = ''; currentPlaceName = ''; placeLoading = false;
 
   container.innerHTML = `
     <form id="report-form" onsubmit="handleFormSubmit(event)" class="space-y-4 md:space-y-0 md:grid md:grid-cols-12 md:gap-6">
@@ -396,7 +506,10 @@ function renderSubmit(container) {
 
         <div>
           <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Report Title</label>
-          <input required type="text" id="title" placeholder="e.g. Broken Canal Wall" class="w-full text-xs p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:border-blue-500 outline-none" />
+          <select required id="title" onchange="onTitleChange('title', 'title-other')" class="w-full text-xs p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:border-blue-500 outline-none cursor-pointer">
+            ${titleOptionsHtml(REPORT_TITLE_OPTIONS)}
+          </select>
+          <input type="text" id="title-other" maxlength="60" placeholder="Type the hazard title" class="hidden mt-2 w-full text-xs p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:border-blue-500 outline-none" />
         </div>
 
         <div>
@@ -504,7 +617,35 @@ function initPickerMap() {
   }, 150);
 }
 
-// "Geomapped photo" card: the photo + its GPS point + a button that shows the way there
+// Where is the photo? ("Near SM City Baguio", "At University of the Cordilleras", or the street name)
+let currentPlaceName = '';
+let placeKey = '';
+let placeLoading = false;
+
+function refreshPlaceName() {
+  const lat = currentGeoCoords.lat, lng = currentGeoCoords.lng;
+  const key = lat.toFixed(5) + ',' + lng.toFixed(5);
+  if (key === placeKey) return;           // same spot as before: nothing to do
+  placeKey = key;
+
+  const announce = (name) => {
+    if (name && (geoSource === 'photo' || geoSource === 'camera')) showToast('📸 Photo location: ' + name, 'success');
+  };
+
+  currentPlaceName = landmarkLabel(lat, lng);   // instant answer for well-known places
+  placeLoading = !currentPlaceName;
+  if (!placeLoading) { announce(currentPlaceName); return; }
+
+  resolvePlaceName(lat, lng).then((name) => {
+    if (placeKey !== key) return;               // the pin moved meanwhile
+    currentPlaceName = name || '';
+    placeLoading = false;
+    announce(currentPlaceName);
+    refreshGeomappedCard();
+  });
+}
+
+// "Geomapped photo" card: the photo + its GPS point + where it is + a button that shows the way there
 function refreshGeomappedCard() {
   const card = document.getElementById('geomapped-card');
   if (!card) return;
@@ -512,12 +653,15 @@ function refreshGeomappedCard() {
   if (!geoSource) {
     card.classList.add('hidden');
     card.innerHTML = '';
+    placeKey = ''; currentPlaceName = ''; placeLoading = false;
     return;
   }
 
+  refreshPlaceName();
+
   const sourceLabel = { photo: 'GPS read from the photo', camera: 'Live camera location', manual: 'Pinned on the map' }[geoSource] || 'Pinned';
   const lat = currentGeoCoords.lat, lng = currentGeoCoords.lng;
-  const title = (document.getElementById('title') || {}).value || 'Hazard location';
+  const title = readPickedTitle('title', 'title-other') || 'Hazard location';
 
   card.classList.remove('hidden');
   card.innerHTML = `
@@ -525,6 +669,8 @@ function refreshGeomappedCard() {
       ${capturedImageData ? `<img src="${capturedImageData}" alt="Geomapped photo" class="w-14 h-14 rounded-xl object-cover border border-emerald-200 dark:border-emerald-800 flex-shrink-0" />` : ''}
       <div class="flex-1 min-w-0 text-left">
         <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">✅ Photo geomapped</p>
+        ${currentPlaceName ? `<p class="text-xs font-bold text-slate-900 dark:text-white">📍 ${escHtml(currentPlaceName)}</p>`
+          : (placeLoading ? '<p class="text-[11px] italic text-slate-500 dark:text-slate-400">📍 Finding the place name…</p>' : '')}
         <p class="text-[11px] text-slate-700 dark:text-slate-300">${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E</p>
         <p class="text-[10px] text-slate-500 dark:text-slate-400">${sourceLabel}</p>
       </div>
@@ -881,12 +1027,12 @@ function renderMap(container) {
           <div style="width: 180px; color: #0f172a; font-family: sans-serif;">
             <img src="${escHtml(r.image)}" style="width: 100%; height: 90px; object-fit: cover; border-radius: 6px; margin-bottom: 4px;" />
             <strong style="font-size: 12px; color: #1e3a8a;">${escHtml(r.title)}</strong>
-            <p style="font-size: 10px; margin: 2px 0; color: #4b5563;">📍 ${escHtml(r.location)}</p>
-            <span style="font-size: 9px; background: #dbeafe; color: #1e40af; padding: 2px 6px; border-radius: 4px; font-weight: bold;">Status: ${escHtml(r.status)}</span>
+            <p style="font-size: 10px; margin: 2px 0; color: #4b5563;">📍 ${escHtml(reportPlace(r) || r.location)}</p>
+            <span style="font-size: 9px; background: ${STATUS_HEX[statusOf(r)] || STATUS_HEX.Pending}; color: ${statusOf(r) === 'In Progress' ? '#422006' : '#fff'}; padding: 2px 6px; border-radius: 4px; font-weight: bold;">Status: ${escHtml(statusOf(r))}</span>
             <button onclick="openReportDirections('${escHtml(r.id)}')" style="display:block;width:100%;margin-top:6px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 0;font-size:11px;font-weight:bold;cursor:pointer;">🧭 Show the way</button>
           </div>
         `;
-        L.marker([lat, lng]).addTo(map).bindPopup(popupContent);
+        L.marker([lat, lng], { icon: statusPinIcon(statusOf(r)) }).addTo(map).bindPopup(popupContent);
         points.push([lat, lng]);
       } catch (err) {
         console.warn('Skipped a report that could not be drawn:', r.id, err);
@@ -936,6 +1082,21 @@ function buildNotifications() {
       message: mine
         ? `The barangay marked your report "${r.title || 'Hazard'}" as resolved.`
         : `The barangay resolved a reported hazard${r.title ? ': "' + r.title + '"' : ''}.`,
+      time: time
+    });
+  });
+
+  // The barangay corrected the status of one of MY reports: show the reason they gave
+  reports.forEach(r => {
+    const c = r.statusCorrection;
+    if (!user || !c || !c.reason) return;
+    if (!(r.userId === user.uid || r.userEmail === user.email)) return;
+    const time = tsMillis(c.at) || tsMillis(r.createdAt);
+    items.push({
+      id: 'fix:' + r.id + ':' + Math.floor(time / 1000),
+      type: 'corrected',
+      title: 'Your report status was corrected',
+      message: `The barangay changed "${r.title || 'Hazard'}" from ${c.from || 'its previous status'} to ${c.to || statusOf(r)}. Reason: ${c.reason}`,
       time: time
     });
   });
@@ -997,6 +1158,7 @@ function notificationHtml(n, isRead) {
   const meta = {
     'announcement': { icon: 'megaphone', label: 'Barangay Announcement', tone: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-900/70' },
     'resolved-mine': { icon: 'check-circle-2', label: 'Your Report', tone: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-900/70' },
+    'corrected': { icon: 'pencil', label: 'Status Corrected', tone: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-900/70' },
     'deleted': { icon: 'trash-2', label: 'Report Removed', tone: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-900/70' },
     'resolved': { icon: 'shield-check', label: 'Hazard Resolved', tone: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-900/70' }
   }[n.type];
@@ -1076,12 +1238,18 @@ async function handleFormSubmit(e) {
   }
   
   if (!geoSource) {
-    alert('Please set the location: use a photo that has GPS data, tap "Use my current location", or tap the map to pin it.');
+    showToast('Please set the location: use a photo that has GPS data, tap "Use my current location", or tap the map to pin it.', 'warning');
     return;
   }
 
   if (!isInsideBaguio(currentGeoCoords.lat, currentGeoCoords.lng)) {
-    alert(MAP_OUTSIDE_MSG);
+    showToast(MAP_OUTSIDE_MSG, 'error');
+    return;
+  }
+
+  const reportTitleText = readPickedTitle('title', 'title-other');
+  if (!reportTitleText) {
+    showToast('Please choose a report title, or type your own under "Other".', 'warning');
     return;
   }
 
@@ -1089,15 +1257,22 @@ async function handleFormSubmit(e) {
   submitBtn.disabled = true;
   submitBtn.innerText = "Saving to Cloud Database...";
 
+  // Save where the photo is, so everyone (residents and the barangay) sees "Near SM City Baguio" etc.
+  let placeName = currentPlaceName;
+  if (!placeName) {
+    try { placeName = await resolvePlaceName(currentGeoCoords.lat, currentGeoCoords.lng); } catch (e) { placeName = ''; }
+  }
+
   const fallbackImg = "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=400&q=80";
   
   const newReport = {
     userId: user.uid,
     userEmail: user.email,
     userName: getDisplayName(user),
-    title: document.getElementById('title').value,
+    title: reportTitleText,
     category: 'Hazard',
     location: `${currentGeoCoords.lat.toFixed(5)}° N, ${currentGeoCoords.lng.toFixed(5)}° E`,
+    placeName: placeName || '',
     lat: currentGeoCoords.lat,
     lng: currentGeoCoords.lng,
     geoSource: geoSource, // 'photo' | 'camera' | 'manual'
@@ -1110,11 +1285,11 @@ async function handleFormSubmit(e) {
 
   try {
     await db.collection("hazard_reports").add(newReport);
-    alert('Hazard Report successfully saved to Central Cloud Database!');
+    showToast('Hazard report submitted' + (placeName ? ' (' + placeName + ')' : '') + '. The barangay has been notified.', 'success');
     switchTab('map');
   } catch (error) {
     console.error("Cloud database save failed:", error);
-    alert("Failed to submit report. Please verify your internet connection or Firebase setup.");
+    showToast('Failed to submit the report. Please check your internet connection and try again.', 'error');
     submitBtn.disabled = false;
     submitBtn.innerText = "Submit Report to Cloud Database";
   }
