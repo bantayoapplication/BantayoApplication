@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bantayo-v12';
+const CACHE_NAME = 'bantayo-v13';
 
 // Your own pages and scripts: always try the network first so edits show up immediately,
 // and fall back to the saved copy when offline.

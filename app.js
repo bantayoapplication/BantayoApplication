@@ -551,7 +551,6 @@ function renderSubmit(container) {
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 space-y-2 shadow-md transition-colors">
           <div id="picker-map" class="w-full h-48 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"></div>
           <p id="geo-status" class="hidden text-[11px] text-amber-700 dark:text-amber-400"></p>
-          <div id="geomapped-card" class="hidden"></div>
         </div>
 
         <button type="submit" id="submit-btn" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold py-3.5 rounded-xl shadow-lg transition cursor-pointer">
@@ -645,46 +644,13 @@ function refreshPlaceName() {
   });
 }
 
-// "Geomapped photo" card: the photo + its GPS point + where it is + a button that shows the way there
+// The pinned spot is still looked up (so the report is saved with its place name), but no card is shown.
 function refreshGeomappedCard() {
-  const card = document.getElementById('geomapped-card');
-  if (!card) return;
-
   if (!geoSource) {
-    card.classList.add('hidden');
-    card.innerHTML = '';
     placeKey = ''; currentPlaceName = ''; placeLoading = false;
     return;
   }
-
   refreshPlaceName();
-
-  const sourceLabel = { photo: 'GPS read from the photo', camera: 'Live camera location', manual: 'Pinned on the map' }[geoSource] || 'Pinned';
-  const lat = currentGeoCoords.lat, lng = currentGeoCoords.lng;
-  const title = readPickedTitle('title', 'title-other') || 'Hazard location';
-
-  card.classList.remove('hidden');
-  card.innerHTML = `
-    <div class="flex items-center gap-3 p-3 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30">
-      ${capturedImageData ? `<img src="${capturedImageData}" alt="Geomapped photo" class="w-14 h-14 rounded-xl object-cover border border-emerald-200 dark:border-emerald-800 flex-shrink-0" />` : ''}
-      <div class="flex-1 min-w-0 text-left">
-        <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">✅ Photo geomapped</p>
-        ${currentPlaceName ? `<p class="text-xs font-bold text-slate-900 dark:text-white">📍 ${escHtml(currentPlaceName)}</p>`
-          : (placeLoading ? '<p class="text-[11px] italic text-slate-500 dark:text-slate-400">📍 Finding the place name…</p>' : '')}
-        <p class="text-[11px] text-slate-700 dark:text-slate-300">${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E</p>
-        <p class="text-[10px] text-slate-500 dark:text-slate-400">${sourceLabel}</p>
-      </div>
-      <button type="button" onclick="showWayToCurrentPhoto()" class="flex-shrink-0 bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold px-3 py-2 rounded-xl shadow cursor-pointer">
-        🧭 Show the way
-      </button>
-    </div>`;
-  card.dataset.label = title;
-}
-
-function showWayToCurrentPhoto() {
-  const card = document.getElementById('geomapped-card');
-  const label = (card && card.dataset.label) || 'Hazard location';
-  openDirections(currentGeoCoords.lat, currentGeoCoords.lng, label, capturedImageData);
 }
 
 // Directions for a report that is already saved (used by the map and the feed)
