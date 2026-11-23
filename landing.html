@@ -311,7 +311,16 @@
       return r.date || 'Recent';
     }
 
+    let tabBeforeNotifications = 'home';   // where the official was before opening Notifications
+
     function switchTab(tab) {
+      // Tapping the notification button while Notifications is open goes back to where you were
+      if (tab === 'notifications') {
+        if (currentTab === 'notifications') tab = (tabBeforeNotifications && tabBeforeNotifications !== 'notifications') ? tabBeforeNotifications : 'home';
+        else tabBeforeNotifications = currentTab;
+      }
+      const screen = document.getElementById('app-content');
+      if (screen) screen.onclick = null;   // only the Notifications screen listens for outside taps
       currentTab = tab;
       closeAllPopups();
       document.querySelectorAll('.nav-btn').forEach(btn => {
@@ -400,7 +409,7 @@
       // "Edit status": for mistakes - choose any other status
       const editControl = `
         <div class="relative">
-          <button onclick="event.stopPropagation(); togglePopup('${id}-e')" class="${smallBtn} border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200" title="Fix a status mistake">Edit status</button>
+          <button onclick="event.stopPropagation(); togglePopup('${id}-e')" class="${smallBtn} border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200" title="Fix a status mistake">✏️ Edit status</button>
           <div id="popup-${id}-e" class="${popBox}">
             <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400 px-3 pt-1">Fix a mistake</p>
             ${STATUS_ORDER.filter(s => s !== status).map(s => `<button onclick="event.stopPropagation(); openMistakePanel('${id}', '${s}')" class="${menuBtn}">${dot(s)} ${s}</button>`).join('')}
@@ -427,8 +436,8 @@
           <div class="flex flex-wrap items-center justify-end gap-2 pt-3 mt-3 border-t border-slate-100 dark:border-slate-800">
             ${statusControl}
             ${editControl}
-            ${has ? `<button onclick="event.stopPropagation(); openReportDirections('${id}')" class="${smallBtn} border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/80 text-blue-700 dark:text-blue-300" title="Directions in Google Maps">Show Directions</button>` : ''}
-            <button onclick="event.stopPropagation(); deleteReport('${id}')" class="${smallBtn} border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/80 text-rose-700 dark:text-rose-300" title="Delete Report">Delete</button>
+            ${has ? `<button onclick="event.stopPropagation(); openReportDirections('${id}')" class="${smallBtn} border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/80 text-blue-700 dark:text-blue-300" title="Directions in Google Maps">🗺️ Google Maps</button>` : ''}
+            <button onclick="event.stopPropagation(); deleteReport('${id}')" class="${smallBtn} border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/80 text-rose-700 dark:text-rose-300" title="Delete Report">🗑️ Delete</button>
           </div>
         </div>`;
     }
@@ -460,8 +469,8 @@
                   <span>Complaints received${unread ? ` (${unread} new)` : ''}</span>
                 </button>
                 <div class="grid grid-cols-2 gap-2">
-                  <button onclick="event.stopPropagation(); openNotifPanel()" class="bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 text-xs font-semibold px-3 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900/80 transition cursor-pointer">Create Notification</button>
-                  <button onclick="event.stopPropagation(); openUsersPanel()" class="bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-semibold px-3 py-2.5 rounded-xl border border-blue-200 dark:border-blue-900/80 transition cursor-pointer">Users</button>
+                  <button onclick="event.stopPropagation(); openNotifPanel()" class="bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 text-xs font-semibold px-3 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900/80 transition cursor-pointer">🔔 Create Notification</button>
+                  <button onclick="event.stopPropagation(); openUsersPanel()" class="bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-semibold px-3 py-2.5 rounded-xl border border-blue-200 dark:border-blue-900/80 transition cursor-pointer">👥 Users</button>
                 </div>
               </div>
             </div>
@@ -669,13 +678,15 @@
     function renderNotifications(c) {
       if (!c) return;
       c.className = 'flex-1 overflow-y-auto p-4 md:p-8';
+      // Tapping anywhere outside the notifications card goes back to where you were
+      c.onclick = (e) => { if (!e.target.closest('#notif-card')) switchTab('notifications'); };
       const items = buildComplaintNotifs();
       const read = getComplaintReadSet();
       const unread = items.filter(n => !read.has(n.id)).length;
 
       c.innerHTML = `
         <div class="space-y-4 max-w-3xl mx-auto w-full">
-          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
+          <div id="notif-card" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
             <div class="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div>
                 <h2 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Complaints Received</h2>

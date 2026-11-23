@@ -205,8 +205,16 @@ function listenOnlineStatus() {
 }
 
 // Navigation Tab Switcher
+let tabBeforeNotifications = 'home';   // where the person was before opening Notifications
+
 function switchTab(tab) {
   const content = document.getElementById('app-content');
+  // Tapping the notification button while Notifications is open goes back to where you were
+  if (tab === 'reports') {
+    if (currentTab === 'reports') tab = (tabBeforeNotifications && tabBeforeNotifications !== 'reports') ? tabBeforeNotifications : 'home';
+    else tabBeforeNotifications = currentTab;
+  }
+  if (content) content.onclick = null;   // only the Notifications screen listens for outside taps
   currentTab = tab;
   stopWebcamStream();
 
@@ -276,10 +284,22 @@ function myReportCardHtml(r) {
         <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
         <div class="flex items-center justify-between mt-1.5">
           <span class="text-[10px] text-slate-400">${escHtml(r.date || '')}</span>
-          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">View on Google Maps</button>` : ''}
+          ${hasValidCoords(r) ? `<span class="flex items-center gap-3">
+            <button onclick="viewInHazardMap('${escHtml(r.id)}')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">View in Hazard Map</button>
+            <button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">View on Google Maps</button>
+          </span>` : ''}
         </div>
       </div>
     </div>`;
+}
+
+// "View in Hazard Map": opens the Hazard Map zoomed on that report's pin, with its popup open
+let mapFocusId = null;
+function viewInHazardMap(id) {
+  const r = reports.find(x => x.id === id);
+  if (!r || !hasValidCoords(r) || !isInsideBaguio(r.lat, r.lng)) { showToast('This report has no pin on the Hazard Map.', 'warning'); return; }
+  mapFocusId = id;
+  switchTab('map');
 }
 
 // Tapping Pending / In Progress / Resolved on Home opens the Profile section showing only those reports
@@ -352,6 +372,7 @@ function renderLightbox() {
         <div style="margin-top:12px;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">
           <span style="font-size:10px;font-weight:700;color:${color};border:1px solid ${color};border-radius:9999px;padding:3px 10px;">${escHtml(lb.status)}</span>
           ${many ? `<span style="font-size:11px;color:#94a3b8;">${lb.index + 1} of ${lb.list.length}</span>` : ''}
+          ${hasValidCoords(r) ? `<button onclick="closeStatusLightbox(); viewInHazardMap('${escHtml(r.id)}')" style="font-size:11px;font-weight:700;color:#fff;background:#059669;border:0;border-radius:9999px;padding:5px 14px;cursor:pointer;">View in Hazard Map</button>` : ''}
           ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" style="font-size:11px;font-weight:700;color:#fff;background:#2563eb;border:0;border-radius:9999px;padding:5px 14px;cursor:pointer;">View on Google Maps</button>` : ''}
         </div>
       ` : `
@@ -467,7 +488,10 @@ function communityReportCardHtml(r) {
         <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
         <div class="flex items-center justify-between mt-1.5 gap-2">
           <span class="text-[10px] text-slate-400 truncate">👤 ${escHtml(who)}${r.date ? ' · ' + escHtml(r.date) : ''}</span>
-          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer flex-shrink-0">View on Google Maps</button>` : ''}
+          ${hasValidCoords(r) ? `<span class="flex items-center gap-3 flex-shrink-0">
+            <button onclick="viewInHazardMap('${escHtml(r.id)}')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">View in Hazard Map</button>
+            <button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">View on Google Maps</button>
+          </span>` : ''}
         </div>
       </div>
     </div>`;
@@ -1013,6 +1037,7 @@ function renderMap(container) {
     hazardMapInstance = map;
 
     const points = [];
+    const markersById = {};
     mappable.forEach(r => {
       // One bad report must never stop the rest of the pins from drawing
       try {
@@ -1027,15 +1052,22 @@ function renderMap(container) {
             <button onclick="openReportDirections('${escHtml(r.id)}')" style="display:block;width:100%;margin-top:6px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 0;font-size:11px;font-weight:bold;cursor:pointer;">🗺️ View on Google Maps</button>
           </div>
         `;
-        L.marker([lat, lng], { icon: statusPinIcon(statusOf(r)) }).addTo(map).bindPopup(popupContent);
+        markersById[r.id] = L.marker([lat, lng], { icon: statusPinIcon(statusOf(r)) }).addTo(map).bindPopup(popupContent);
         points.push([lat, lng]);
       } catch (err) {
         console.warn('Skipped a report that could not be drawn:', r.id, err);
       }
     });
 
-    // Zoom to where the reports actually are
-    if (points.length) map.fitBounds(points, { padding: [40, 40], maxZoom: 17 });
+    // Opened from "View in Hazard Map": zoom to that pin and show its popup. Otherwise show all pins.
+    const focus = mapFocusId && markersById[mapFocusId];
+    mapFocusId = null;
+    if (focus) {
+      map.setView(focus.getLatLng(), 18);
+      setTimeout(() => focus.openPopup(), 350);
+    } else if (points.length) {
+      map.fitBounds(points, { padding: [40, 40], maxZoom: 17 });
+    }
 
     map.invalidateSize();
     setTimeout(() => map.invalidateSize(), 300);
@@ -1187,6 +1219,8 @@ function notificationHtml(n, isRead) {
 function renderReports(container) {
   if (!container) return;
   container.className = "flex-1 overflow-y-auto p-4 md:p-8";
+  // Tapping anywhere outside the notifications card goes back to where you were
+  container.onclick = (e) => { if (!e.target.closest('#notif-card')) switchTab('reports'); };
 
   const items = buildNotifications();
   const read = getReadSet();
@@ -1194,7 +1228,7 @@ function renderReports(container) {
 
   container.innerHTML = `
     <div class="space-y-4 max-w-3xl mx-auto w-full">
-      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
+      <div id="notif-card" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
         <div class="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Notifications</h2>
