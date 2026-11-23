@@ -40,6 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initCloudReportsSync();
   initAnnouncementsSync();
   switchTab('home');
+  setInterval(() => { filterPersonalReports(); if (currentTab !== 'submit') refreshActiveTab(); }, 10 * 60 * 1000);   // expired resolved hazards drop off
 });
 
 // The name shown for a signed-in user: their registered username, else the start of their email
@@ -53,7 +54,7 @@ function filterPersonalReports() {
   const currentUser = firebase.auth().currentUser;
   if (currentUser) {
     myReports = reports.filter(
-      r => r.userId === currentUser.uid || r.userEmail === currentUser.email
+      r => (r.userId === currentUser.uid || r.userEmail === currentUser.email) && !isResolvedExpired(r)
     );
   } else {
     myReports = [];
@@ -67,6 +68,7 @@ function refreshActiveTab() {
   if (currentTab === 'home') renderHome(content);
   else if (currentTab === 'map') renderMap(content);
   else if (currentTab === 'reports') renderReports(content);
+  else if (currentTab === 'community') renderCommunity(content);
   else if (currentTab === 'profile' && typeof window.renderProfileView === 'function') window.renderProfileView();
 }
 
@@ -222,6 +224,7 @@ function switchTab(tab) {
   else if (tab === 'submit') renderSubmit(content);
   else if (tab === 'map') renderMap(content);
   else if (tab === 'reports') renderReports(content);
+  else if (tab === 'community') { communityLimit = 10; renderCommunity(content); }
   else if (tab === 'profile') renderProfile(content);
 
   if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -258,12 +261,6 @@ function placeLineHtml(r) {
   return `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" title="Open in Google Maps" class="${cls} hover:text-blue-600 dark:hover:text-blue-400 hover:underline">📍 ${escHtml(text)} <span class="text-blue-500">↗</span></a>`;
 }
 
-// Small "Google Maps" link shown next to "Show the way"
-function gmapsLinkHtml(r) {
-  if (!hasValidCoords(r)) return '';
-  return `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">Google Maps</a>`;
-}
-
 // One of the signed-in user's own reports (used on Home and on the Profile screen)
 function myReportCardHtml(r) {
   const status = r.status || 'Pending';
@@ -279,13 +276,18 @@ function myReportCardHtml(r) {
         <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
         <div class="flex items-center justify-between mt-1.5">
           <span class="text-[10px] text-slate-400">${escHtml(r.date || '')}</span>
-          <span class="flex items-center gap-3">
-            ${gmapsLinkHtml(r)}
-            ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Show the way</button>` : ''}
-          </span>
+          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">View on Google Maps</button>` : ''}
         </div>
       </div>
     </div>`;
+}
+
+// Tapping Pending / In Progress / Resolved on Home opens the Profile section showing only those reports
+function openProfileStatus(status) {
+  window.profileFilter = status;
+  switchTab('profile');
+  const c = document.getElementById('app-content');
+  if (c) c.scrollTop = 0;
 }
 
 // ==================== STATUS LIGHTBOX ====================
@@ -350,8 +352,7 @@ function renderLightbox() {
         <div style="margin-top:12px;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">
           <span style="font-size:10px;font-weight:700;color:${color};border:1px solid ${color};border-radius:9999px;padding:3px 10px;">${escHtml(lb.status)}</span>
           ${many ? `<span style="font-size:11px;color:#94a3b8;">${lb.index + 1} of ${lb.list.length}</span>` : ''}
-          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" style="font-size:11px;font-weight:700;color:#fff;background:#2563eb;border:0;border-radius:9999px;padding:5px 14px;cursor:pointer;">Show the way</button>` : ''}
-          ${hasValidCoords(r) ? `<a href="${escHtml(googleMapsUrl(r.lat, r.lng))}" target="_blank" rel="noopener" style="font-size:11px;font-weight:700;color:#fff;background:#059669;border-radius:9999px;padding:5px 14px;text-decoration:none;">🗺️ Google Maps</a>` : ''}
+          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" style="font-size:11px;font-weight:700;color:#fff;background:#2563eb;border:0;border-radius:9999px;padding:5px 14px;cursor:pointer;">View on Google Maps</button>` : ''}
         </div>
       ` : `
         <div style="border:3px solid ${color};border-radius:14px;box-shadow:0 0 36px ${color}99;background:#0b1220;padding:56px 20px;">
@@ -378,7 +379,7 @@ function renderHome(container) {
   const resolvedCount = myReports.filter(r => r.status === 'Resolved').length;
 
   const shown = myReports.slice(0, 3);
-  const others = reports.filter(r => !(user && (r.userId === user.uid || r.userEmail === user.email)));
+  const others = communityReports();
 
   container.innerHTML = `
     <div class="space-y-6 md:space-y-0 md:grid md:grid-cols-12 md:gap-6">
@@ -400,15 +401,15 @@ function renderHome(container) {
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
           <h4 class="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-3">My Report Summary</h4>
           <div class="grid grid-cols-3 gap-2 text-center">
-            <button type="button" onclick="openStatusLightbox('Pending')" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 cursor-pointer transition hover:scale-105">
+            <button type="button" onclick="openProfileStatus('Pending')" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 cursor-pointer transition hover:scale-105">
               <div class="text-lg font-black text-rose-600 dark:text-rose-400">${pendingCount}</div>
               <div class="text-[10px] font-semibold text-rose-700 dark:text-rose-300">Pending</div>
             </button>
-            <button type="button" onclick="openStatusLightbox('In Progress')" class="p-3 rounded-xl bg-yellow-50 dark:bg-yellow-950/40 border border-yellow-300 dark:border-yellow-900/60 cursor-pointer transition hover:scale-105">
+            <button type="button" onclick="openProfileStatus('In Progress')" class="p-3 rounded-xl bg-yellow-50 dark:bg-yellow-950/40 border border-yellow-300 dark:border-yellow-900/60 cursor-pointer transition hover:scale-105">
               <div class="text-lg font-black text-yellow-600 dark:text-yellow-400">${inProgressCount}</div>
               <div class="text-[10px] font-semibold text-yellow-700 dark:text-yellow-300">In Progress</div>
             </button>
-            <button type="button" onclick="openStatusLightbox('Resolved')" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 cursor-pointer transition hover:scale-105">
+            <button type="button" onclick="openProfileStatus('Resolved')" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 cursor-pointer transition hover:scale-105">
               <div class="text-lg font-black text-emerald-600 dark:text-emerald-400">${resolvedCount}</div>
               <div class="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">Resolved</div>
             </button>
@@ -466,28 +467,53 @@ function communityReportCardHtml(r) {
         <p class="text-[10px] text-slate-500 mt-1 line-clamp-1">${escHtml(r.description)}</p>
         <div class="flex items-center justify-between mt-1.5 gap-2">
           <span class="text-[10px] text-slate-400 truncate">👤 ${escHtml(who)}${r.date ? ' · ' + escHtml(r.date) : ''}</span>
-          <span class="flex items-center gap-3 flex-shrink-0">
-            ${gmapsLinkHtml(r)}
-            ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Show the way</button>` : ''}
-          </span>
+          ${hasValidCoords(r) ? `<button onclick="openReportDirections('${escHtml(r.id)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer flex-shrink-0">View on Google Maps</button>` : ''}
         </div>
       </div>
     </div>`;
 }
 
+// Reports from other residents (newest first, resolved ones drop off after 24 hours)
+function communityReports() {
+  const user = firebase.auth().currentUser;
+  return reports.filter(r => !(user && (r.userId === user.uid || r.userEmail === user.email)) && !isResolvedExpired(r));
+}
+
+const HOME_COMMUNITY_COUNT = 3;   // Home only shows the latest three
+
 function communitySectionHtml(others) {
-  const shown = others.slice(0, communityLimit);
+  const shown = others.slice(0, HOME_COMMUNITY_COUNT);
   return `
     <div class="mt-6 space-y-3">
       <div class="flex justify-between items-center px-1">
         <h3 class="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">Community Reports</h3>
-        <span class="text-xs text-blue-600 dark:text-blue-400 font-semibold">${others.length} from other residents</span>
+        <span class="text-xs text-blue-600 dark:text-blue-400 font-semibold">Latest ${shown.length} of ${others.length}</span>
       </div>
       ${others.length === 0
         ? '<div class="text-center py-10 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md"><p class="text-xs text-slate-400 italic">No reports from other residents yet.</p></div>'
         : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${shown.map(communityReportCardHtml).join('')}</div>`}
+      ${others.length > 0 ? `<button onclick="switchTab('community')" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold py-3 rounded-xl border border-slate-300 dark:border-slate-700 transition cursor-pointer">Show all community reports (${others.length})</button>` : ''}
+    </div>`;
+}
+
+// Community tab: every report from other residents
+function renderCommunity(container) {
+  if (!container) return;
+  container.className = "flex-1 overflow-y-auto p-4 md:p-8";
+  const others = communityReports();
+  const shown = others.slice(0, communityLimit);
+  container.innerHTML = `
+    <div class="max-w-5xl w-full mx-auto space-y-3">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md transition-colors">
+        <h2 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Community Reports</h2>
+        <p class="text-[10px] text-slate-500 dark:text-slate-400">${others.length} report${others.length === 1 ? '' : 's'} from other residents, newest first</p>
+      </div>
+      ${others.length === 0
+        ? '<div class="text-center py-12 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md"><p class="text-xs text-slate-400 italic">No reports from other residents yet.</p></div>'
+        : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${shown.map(communityReportCardHtml).join('')}</div>`}
       ${others.length > communityLimit ? `<button onclick="showMoreCommunity()" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold py-3 rounded-xl border border-slate-300 dark:border-slate-700 transition cursor-pointer">Show more community reports</button>` : ''}
     </div>`;
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 // Screen 2: Submit View
@@ -657,7 +683,10 @@ function refreshGeomappedCard() {
 function openReportDirections(id) {
   const r = reports.find(x => x.id === id);
   if (!r || !hasValidCoords(r)) { alert('This report has no map location.'); return; }
-  openDirections(r.lat, r.lng, r.title || r.location || 'Hazard location', r.image);
+  // Opens Google Maps with the route to the photo's coordinates. No starting point is sent, so Google Maps
+  // uses the person's own current location by itself (it asks for location permission once).
+  const url = 'https://www.google.com/maps/dir/?api=1&destination=' + Number(r.lat) + ',' + Number(r.lng) + '&travelmode=driving';
+  window.open(url, '_blank', 'noopener');
 }
 
 // ==================== CAMERA + PHOTO GEOTAG ====================
@@ -956,14 +985,14 @@ function renderMap(container) {
   if (!container) return;
   container.className = "flex-1 flex flex-col h-full p-4 overflow-hidden";
 
-  const mappable = reports.filter(r => hasValidCoords(r) && isInsideBaguio(r.lat, r.lng));
+  const mappable = reports.filter(r => hasValidCoords(r) && isInsideBaguio(r.lat, r.lng) && !isResolvedExpired(r));
 
   container.innerHTML = `
     <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 flex flex-col h-full shadow-md transition-colors">
       <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
         <div>
           <h2 class="text-xs md:text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Barangay Hazard Map</h2>
-          <p class="text-[10px] text-slate-500 dark:text-slate-400">Baguio City only. Tap a pin, then "Show the way" for directions.</p>
+          <p class="text-[10px] text-slate-500 dark:text-slate-400">Baguio City only. Tap a pin, then "View on Google Maps" for directions.</p>
         </div>
         <span class="text-[10px] bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 px-2.5 py-1 rounded-xl font-bold">${mappable.length} Active Pins</span>
       </div>
@@ -995,7 +1024,7 @@ function renderMap(container) {
             <strong style="font-size: 12px; color: #1e3a8a;">${escHtml(r.title)}</strong>
             <p style="font-size: 10px; margin: 2px 0; color: #4b5563;">📍 ${escHtml(reportPlace(r) || r.location)}</p>
             <span style="font-size: 9px; background: ${STATUS_HEX[statusOf(r)] || STATUS_HEX.Pending}; color: ${statusOf(r) === 'In Progress' ? '#422006' : '#fff'}; padding: 2px 6px; border-radius: 4px; font-weight: bold;">Status: ${escHtml(statusOf(r))}</span>
-            <button onclick="openReportDirections('${escHtml(r.id)}')" style="display:block;width:100%;margin-top:6px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 0;font-size:11px;font-weight:bold;cursor:pointer;">🧭 Show the way</button>
+            <button onclick="openReportDirections('${escHtml(r.id)}')" style="display:block;width:100%;margin-top:6px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 0;font-size:11px;font-weight:bold;cursor:pointer;">🗺️ View on Google Maps</button>
           </div>
         `;
         L.marker([lat, lng], { icon: statusPinIcon(statusOf(r)) }).addTo(map).bindPopup(popupContent);

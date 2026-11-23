@@ -77,7 +77,7 @@
   </main>
 
   <!-- Bottom Navigation Bar -->
-  <nav class="app-nav bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 py-2.5 px-6 flex justify-around md:justify-center md:space-x-16 items-center z-25 shadow-lg flex-shrink-0 transition-colors duration-300">
+  <nav class="app-nav bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 py-2.5 px-2 sm:px-6 flex justify-around md:justify-center md:space-x-16 items-center z-25 shadow-lg flex-shrink-0 transition-colors duration-300">
     <button onclick="switchTab('home')" data-tab="home" class="nav-btn flex flex-col items-center text-blue-600 dark:text-blue-400 transition hover:scale-105 cursor-pointer">
       <i data-lucide="home" class="w-5 h-5"></i>
       <span class="text-[10px] font-semibold mt-0.5">Home</span>
@@ -89,6 +89,10 @@
     <button onclick="switchTab('map')" data-tab="map" class="nav-btn flex flex-col items-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition hover:scale-105 cursor-pointer">
       <i data-lucide="map" class="w-5 h-5"></i>
       <span class="text-[10px] font-semibold mt-0.5">Hazard Map</span>
+    </button>
+    <button onclick="switchTab('community')" data-tab="community" class="nav-btn flex flex-col items-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition hover:scale-105 cursor-pointer">
+      <i data-lucide="users" class="w-5 h-5"></i>
+      <span class="text-[10px] font-semibold mt-0.5">Community</span>
     </button>
     <button onclick="switchTab('reports')" data-tab="reports" class="nav-btn flex flex-col items-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition hover:scale-105 cursor-pointer">
       <i data-lucide="bell" class="w-5 h-5"></i>

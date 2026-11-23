@@ -209,8 +209,6 @@ function openDirections(lat, lng, label, imageUrl) {
         </div>
         <p id="dir-summary" class="text-[11px] text-slate-600 dark:text-slate-300">Getting your location…</p>
         <ol id="dir-steps" class="text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal pl-5"></ol>
-        <a id="dir-external" target="_blank" rel="noopener" class="block text-center bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold py-3 rounded-xl shadow cursor-pointer">Open in Google Maps app</a>
-        <a href="${googleMapsUrl(lat, lng)}" target="_blank" rel="noopener" class="block text-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold py-3 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer">🗺️ View this place on Google Maps</a>
       </div>
     </div>`;
   document.body.appendChild(wrap);
@@ -219,7 +217,6 @@ function openDirections(lat, lng, label, imageUrl) {
 
   const summary = document.getElementById('dir-summary');
   const steps = document.getElementById('dir-steps');
-  const external = document.getElementById('dir-external');
 
   const refreshButtons = () => {
     wrap.querySelectorAll('.dir-mode').forEach(b => {
@@ -228,7 +225,6 @@ function openDirections(lat, lng, label, imageUrl) {
       b.style.color = on ? '#fff' : '';
       b.style.borderColor = on ? '#2563eb' : '#cbd5e1';
     });
-    external.href = _googleDirUrl(_dir.dest, _dir.origin, _dir.mode);
   };
   refreshButtons();
 
@@ -264,13 +260,13 @@ function openDirections(lat, lng, label, imageUrl) {
       steps.innerHTML = legSteps.map(s => '<li>' + escHtml(_stepText(s)) + ' <span style="opacity:.6">(' + _fmtDist(s.distance) + ')</span></li>').join('');
     } catch (err) {
       if (!_dir) return;
-      summary.textContent = 'Could not draw the route right now (' + (err.message || 'network') + '). Tap "Open in Google Maps app" for directions.';
+      summary.textContent = 'Could not draw the route right now (' + (err.message || 'network') + ').';
     }
   };
 
   const setOrigin = (lt, lg) => {
     if (!isInsideBaguio(lt, lg)) {
-      summary.textContent = 'That starting point is outside Baguio. Tap the map to choose a starting point inside Baguio, or use "Open in Google Maps app".';
+      summary.textContent = 'That starting point is outside Baguio. Tap the map to choose a starting point inside Baguio.';
       return;
     }
     _dir.origin = { lat: lt, lng: lg };
@@ -289,7 +285,7 @@ function openDirections(lat, lng, label, imageUrl) {
     navigator.geolocation.getCurrentPosition(
       (p) => {
         if (isInsideBaguio(p.coords.latitude, p.coords.longitude)) setOrigin(p.coords.latitude, p.coords.longitude);
-        else summary.textContent = 'Your location is outside Baguio, so the in-app route cannot be drawn. Tap the map to choose a starting point inside Baguio, or use "Open in Google Maps app".';
+        else summary.textContent = 'Your location is outside Baguio, so the in-app route cannot be drawn. Tap the map to choose a starting point inside Baguio.';
       },
       () => { summary.textContent = 'Could not get your location. Tap the map to choose where you are starting from.'; },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -409,8 +405,8 @@ function isRecentTs(ts, withinMs) {
 //   { name: 'Place name', lat: 16.xxxx, lng: 120.xxxx, r: radius in metres }
 // Tip: long-press a spot on Google Maps or OpenStreetMap to read its coordinates.
 const BAGUIO_LANDMARKS = [
-  { name: 'University of the Cordilleras', lat: 16.40877, lng: 120.59803, r: 180 },  // Gov. Pack Road; the old coordinates were ~400 m off
-  { name: 'SM City Baguio',                lat: 16.4086, lng: 120.5986, r: 90 },
+  { name: 'University of the Cordilleras', lat: 16.40877, lng: 120.59803, r: 80 },  // Gov. Pack Road
+  { name: 'SM City Baguio',                lat: 16.40890, lng: 120.59930, r: 80 },  // Luneta Hill, about 125 m east of UC
   { name: 'Burnham Park',                  lat: 16.4114, lng: 120.5936, r: 330 },
   { name: 'Session Road',                  lat: 16.4122, lng: 120.5969, r: 260 },
   { name: 'Baguio Cathedral',              lat: 16.4130, lng: 120.5978, r: 120 },
@@ -526,6 +522,19 @@ function ensurePlaceNames(list, onChange) {
     setTimeout(next, 1100);
   };
   next();
+}
+
+// A resolved hazard disappears from the resident app 24 hours after it was resolved
+// (it is NOT deleted: the barangay still sees it under Resolved).
+const RESOLVED_VISIBLE_MS = 24 * 60 * 60 * 1000;
+function isResolvedExpired(r) {
+  if (!r || statusOf(r) !== 'Resolved') return false;
+  const t = r.resolvedAt || r.createdAt;
+  let ms = 0;
+  if (t && typeof t.toMillis === 'function') ms = t.toMillis();
+  else if (t && t.seconds) ms = t.seconds * 1000;
+  if (!ms) return false;   // timestamp still being written: keep it visible
+  return (Date.now() - ms) > RESOLVED_VISIBLE_MS;
 }
 
 // Opens the exact point in Google Maps (satellite and street view are one tap away there)
