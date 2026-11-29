@@ -715,9 +715,13 @@ function openReportDirections(id) {
 
 // ==================== CAMERA + PHOTO GEOTAG ====================
 
-// Live Camera: uses the in-page camera where allowed (needs HTTPS), otherwise the phone's camera app
+// Live Camera: on phones (Android and iPhone/iPad) always open the phone's own Camera app,
+// so the photo keeps its EXIF GPS tags. Desktops use the in-page camera when allowed (needs HTTPS).
 async function startWebcam() {
-  if (/Android/i.test(navigator.userAgent) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+                   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS reports as a Mac
+
+  if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     triggerMobileCameraFallback();
     return;
   }
@@ -736,12 +740,27 @@ async function startWebcam() {
   }
 }
 
+// Opens the phone's built-in Camera app. The input is attached to the page first,
+// because iOS Safari can drop the change event of an input that isn't in the DOM.
 function triggerMobileCameraFallback() {
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'image/*';
-  input.capture = 'environment';
-  input.onchange = (e) => handleImageCapture(e, true); // true = photo was just taken with the camera
+  input.capture = 'environment';   // rear camera; use 'user' for the front camera
+  input.style.display = 'none';
+  document.body.appendChild(input);
+
+  input.onchange = async (e) => {
+    try {
+      await handleImageCapture(e, true);   // true = photo was just taken with the camera
+    } finally {
+      input.remove();
+    }
+  };
+
+  // If the person closes the Camera app without taking a photo, clean up the unused input
+  input.addEventListener('cancel', () => input.remove());
+
   input.click();
 }
 
