@@ -715,13 +715,21 @@ function openReportDirections(id) {
 
 // ==================== CAMERA + PHOTO GEOTAG ====================
 
-// Live Camera: on phones (Android and iPhone/iPad) always open the phone's own Camera app,
-// so the photo keeps its EXIF GPS tags. Desktops use the in-page camera when allowed (needs HTTPS).
+// Live Camera
+//  - Android: opens the phone's own Camera app (its photos keep the GPS tags inside the file).
+//  - iPhone / iPad: Safari ALWAYS removes GPS from photos taken through a web page, so the in-page camera
+//    is used and the geotag comes from the phone's live location at the moment of the snap.
+//  - Desktop: in-page camera (needs HTTPS).
 async function startWebcam() {
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-                   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS reports as a Mac
+  const ua = navigator.userAgent;
+  const isAndroid = /Android/i.test(ua);
+  const hasCamApi = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
-  if (isMobile || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+  // Ask for the location right now (this tap is the user gesture), so the permission prompt appears
+  // BEFORE the photo is taken and the position is already ready when the picture is snapped.
+  startLocationWatch();
+
+  if (isAndroid || !hasCamApi) {
     triggerMobileCameraFallback();
     return;
   }
@@ -796,6 +804,33 @@ function stopWebcamStream() {
     video.srcObject.getTracks().forEach(track => track.stop());
     video.srcObject = null;
   }
+  stopLocationWatch();   // the last position stays in liveFix so the snapped photo can still use it
+}
+
+// Live location watch: started when "Live Camera" is tapped, stopped once the photo is taken.
+let liveFix = null;
+let locationWatchId = null;
+
+function startLocationWatch() {
+  liveFix = null;
+  if (locationWatchId !== null || !window.isSecureContext || !navigator.geolocation) return;
+  locationWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      liveFix = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, time: Date.now() };
+    },
+    (err) => {
+      const reasons = { 1: 'permission denied', 2: 'position unavailable', 3: 'timed out' };
+      lastGeoError = reasons[err.code] || err.message;
+    },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+  );
+}
+
+function stopLocationWatch() {
+  if (locationWatchId !== null && navigator.geolocation) {
+    try { navigator.geolocation.clearWatch(locationWatchId); } catch (e) {}
+  }
+  locationWatchId = null;
 }
 
 // Device location (GPS). Used for Live Camera photos and the "Use my current location" button.
@@ -830,7 +865,9 @@ function getDeviceLocationOnce() {
 
 async function tagFromLiveCamera() {
   setGeoStatus('📡 Getting the location for this live photo...');
-  const pos = await getDeviceLocationOnce();
+  // Use the position tracked while the camera was open (taken at the moment of the snap); ask again only if none
+  let pos = (liveFix && (Date.now() - liveFix.time) < 60000) ? liveFix : null;
+  if (!pos) pos = await getDeviceLocationOnce();
 
   if (pos && !isInsideBaguio(pos.lat, pos.lng)) {
     geoSource = null;
@@ -998,6 +1035,7 @@ async function handleImageCapture(event, fromCamera = false) {
   }
 
   await previewDone;
+  stopLocationWatch();
   refreshGeomappedCard();
 
   // Allow picking the same file again
