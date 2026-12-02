@@ -897,7 +897,7 @@ async function tagFromLiveCamera() {
   if (pos && !isInsideBaguio(pos.lat, pos.lng)) {
     geoSource = null;
     refreshGeomappedCard();
-    setGeoStatus('⚠️ Your location is outside Baguio City. ' + MAP_OUTSIDE_MSG + ' Tap the map to pin the hazard.');
+    setGeoStatus('⚠️ Your location is outside Leonila Hill. ' + MAP_OUTSIDE_MSG + ' Tap the map to pin the hazard.');
   } else if (pos) {
     currentGeoCoords = { lat: pos.lat, lng: pos.lng };
     geoSource = 'camera';
