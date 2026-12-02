@@ -16,7 +16,7 @@ if (!firebase.apps.length) {
 const db = firebase.firestore();
 
 // Application State
-const DEFAULT_COORDS = { lat: 16.416, lng: 120.596 }; // Baguio City Center
+const DEFAULT_COORDS = { lat: 16.42765, lng: 120.60156 }; // Leonila Hill center
 let currentRole = 'resident';
 let capturedImageData = null;
 let currentGeoCoords = { ...DEFAULT_COORDS };
@@ -24,7 +24,7 @@ let geoSource = null; // 'photo' (EXIF) | 'camera' (live camera) | 'manual' (pin
 let pickerMapInstance = null;
 let pickerMarkerInstance = null;
 let hazardMapInstance = null;
-const MAP_OUTSIDE_MSG = 'That spot is outside Baguio City. BANTAYO only covers Baguio, so please choose a location inside Baguio.';
+const MAP_OUTSIDE_MSG = 'That spot is outside Leonila Hill. BANTAYO only covers Leonila Hill, so please choose a location inside Leonila Hill.';
 
 let reports = [];
 let myReports = [];
@@ -544,6 +544,7 @@ function renderCommunity(container) {
 function renderSubmit(container) {
   container.className = "flex-1 overflow-y-auto p-4 md:p-8";
   capturedImageData = null;
+  currentPhotoName = '';
   geoSource = null;
   currentGeoCoords = { ...DEFAULT_COORDS };
   placeKey = ''; currentPlaceName = ''; placeLoading = false;
@@ -600,6 +601,14 @@ function renderSubmit(container) {
 
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 space-y-2 shadow-md transition-colors">
           <div id="picker-map" class="w-full h-48 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"></div>
+          <div id="geomapped-card" class="hidden flex items-center gap-3 bg-slate-900 text-white rounded-2xl px-4 py-3 border border-slate-700 shadow-md">
+            <span class="text-base">📍</span>
+            <div class="min-w-0">
+              <p id="geo-card-name" class="text-xs font-bold truncate"></p>
+              <p id="geo-card-coords" class="text-[11px] text-slate-300"></p>
+              <p id="geo-card-place" class="hidden text-[11px] text-blue-300 truncate"></p>
+            </div>
+          </div>
           <p id="geo-status" class="hidden text-[11px] text-amber-700 dark:text-amber-400"></p>
         </div>
 
@@ -668,6 +677,7 @@ function initPickerMap() {
 
 // Where is the photo? ("Near SM City Baguio", "At University of the Cordilleras", or the street name)
 let currentPlaceName = '';
+let currentPhotoName = '';   // file name shown on the coordinates card
 let placeKey = '';
 let placeLoading = false;
 
@@ -694,13 +704,27 @@ function refreshPlaceName() {
   });
 }
 
-// The pinned spot is still looked up (so the report is saved with its place name), but no card is shown.
+// Shows the coordinates card (file name, latitude/longitude and where they came from),
+// and looks up the place name so the report is saved with it.
 function refreshGeomappedCard() {
+  const card = document.getElementById('geomapped-card');
   if (!geoSource) {
     placeKey = ''; currentPlaceName = ''; placeLoading = false;
+    if (card) card.classList.add('hidden');
     return;
   }
   refreshPlaceName();
+  if (!card) return;
+  const labels = { photo: 'photo GPS', camera: 'live location', manual: 'map pin' };
+  document.getElementById('geo-card-name').innerText = currentPhotoName || 'Pinned location';
+  document.getElementById('geo-card-coords').innerText =
+    currentGeoCoords.lat.toFixed(5) + ', ' + currentGeoCoords.lng.toFixed(5) + ' · ' + (labels[geoSource] || '');
+  const place = document.getElementById('geo-card-place');
+  if (place) {
+    place.innerText = currentPlaceName ? '📍 ' + currentPlaceName : '';
+    place.classList.toggle('hidden', !currentPlaceName);
+  }
+  card.classList.remove('hidden');
 }
 
 // Directions for a report that is already saved (used by the map and the feed)
@@ -794,6 +818,7 @@ async function snapWebcamPhoto() {
   document.getElementById('photo-preview').src = capturedImageData;
   document.getElementById('photo-preview-container').classList.remove('hidden');
 
+  currentPhotoName = 'Live camera photo';
   // A canvas snapshot has no EXIF, so use the phone's position at the moment of capture
   tagFromLiveCamera();
 }
@@ -1007,16 +1032,26 @@ async function handleImageCapture(event, fromCamera = false) {
   const file = input.files && input.files[0];
   if (!file) return;
 
+  currentPhotoName = file.name || (fromCamera ? 'Camera photo' : 'Photo');
   setGeoStatus('🔍 Reading photo location...');
 
   const previewDone = loadPhotoPreview(file);
   const result = await readPhotoGps(file);
 
-  if (result.coords && !isInsideBaguio(result.coords.lat, result.coords.lng)) {
+  if (fromCamera) {
+    // Live Camera: the phone's live location is used. The photo's own GPS is only a backup.
+    await tagFromLiveCamera();
+    if (!geoSource && result.coords && isInsideBaguio(result.coords.lat, result.coords.lng)) {
+      currentGeoCoords = result.coords;
+      geoSource = 'photo';
+      setGeoStatus('');
+      updatePickerMapPosition();
+    }
+  } else if (result.coords && !isInsideBaguio(result.coords.lat, result.coords.lng)) {
     geoSource = null;
     refreshGeomappedCard();
-    setGeoStatus(`⚠️ This photo's GPS (${result.coords.lat.toFixed(5)}° N, ${result.coords.lng.toFixed(5)}° E) is outside Baguio City. ` +
-      `BANTAYO only accepts hazards inside Baguio. Use a photo taken in Baguio, or tap the map to pin the hazard.`);
+    setGeoStatus(`⚠️ This photo's GPS (${result.coords.lat.toFixed(5)}° N, ${result.coords.lng.toFixed(5)}° E) is outside Leonila Hill. ` +
+      `BANTAYO only accepts hazards inside Leonila Hill. Use a photo taken in Leonila Hill`);
   } else if (result.coords) {
     currentGeoCoords = result.coords;
     geoSource = 'photo';
@@ -1044,6 +1079,7 @@ async function handleImageCapture(event, fromCamera = false) {
 
 function retakePhoto() {
   capturedImageData = null;
+  currentPhotoName = '';
   stopWebcamStream();
   if (geoSource === 'photo' || geoSource === 'camera') {
     geoSource = null;

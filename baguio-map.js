@@ -2,34 +2,40 @@
 // Free: no API key, no billing. Shared by index.html, landing.html and resident-view.html.
 // Needs Leaflet (L) to be loaded first.
 
-// ---------- Baguio-only limits ----------
-// Outline of Baguio City as [lat, lng] corners, traced by eye from the OpenStreetMap city boundary.
-// It is approximate. To make it snugger, add more corner points here (keep them in order around the city).
+// ---------- Leonila Hill-only limits ----------
+// (Names like BAGUIO_OUTLINE / isInsideBaguio are kept so the other files keep working,
+//  but they now mean "inside Leonila Hill".)
+// Outline of Barangay Leonila Hill (formerly West Bayan Park), Baguio, as [lat, lng] corners.
+// It is a rough shape drawn around the barangay's centre point (16.42765, 120.60156). It is NOT the
+// official boundary. To make it exact, replace these corners with the corners of the barangay boundary
+// from OpenStreetMap (relation 15782294), keeping them in order around the area.
 const BAGUIO_OUTLINE = [
-  [16.4342, 120.5447],  // north-west
-  [16.4281, 120.6305],  // north-east
-  [16.3790, 120.6355],  // east
-  [16.3606, 120.6322],  // south-east
-  [16.3719, 120.5678]   // south-west
-];
+  [16.42982, 120.59921],  // north-west
+  [16.42982, 120.60570],  // north-east
+  [16.42622, 120.60570],  // south-east
+  [16.42622, 120.59921]   // south-west
+];   // box: SW [16.42622, 120.59921], NE [16.42982, 120.60570]
 
 // The same outline pushed out ~3% so pins right on the border are not cut off
-const BAGUIO_RING = (function () {
-  const n = BAGUIO_OUTLINE.length;
-  const c = BAGUIO_OUTLINE.reduce((acc, p) => [acc[0] + p[0] / n, acc[1] + p[1] / n], [0, 0]);
-  return BAGUIO_OUTLINE.map(p => [c[0] + (p[0] - c[0]) * 1.03, c[1] + (p[1] - c[1]) * 1.03]);
-})();
+function _makeRing(outline) {
+  const n = outline.length;
+  const c = outline.reduce((acc, p) => [acc[0] + p[0] / n, acc[1] + p[1] / n], [0, 0]);
+  return outline.map(p => [c[0] + (p[0] - c[0]) * 1.03, c[1] + (p[1] - c[1]) * 1.03]);
+}
 
 // Box around the outline (with a little margin). The map cannot be dragged outside it.
-const BAGUIO_BOUNDS = (function () {
-  const lats = BAGUIO_RING.map(p => p[0]), lngs = BAGUIO_RING.map(p => p[1]);
+function _makeBounds(ring) {
+  const lats = ring.map(p => p[0]), lngs = ring.map(p => p[1]);
   const pad = 0.003;
   return {
     north: Math.max.apply(null, lats) + pad, south: Math.min.apply(null, lats) - pad,
     west: Math.min.apply(null, lngs) - pad, east: Math.max.apply(null, lngs) + pad
   };
-})();
-const BAGUIO_CENTER = { lat: 16.4023, lng: 120.5960 };
+}
+
+let BAGUIO_RING = _makeRing(BAGUIO_OUTLINE);
+let BAGUIO_BOUNDS = _makeBounds(BAGUIO_RING);
+const BAGUIO_CENTER = { lat: 16.42765, lng: 120.60156 };   // Leonila Hill
 
 // True only for points inside the Baguio outline
 function isInsideBaguio(lat, lng) {
@@ -98,34 +104,112 @@ function addBaseTiles(map) {
 // Creates an OpenStreetMap that can only be moved around inside Baguio
 function createBaguioMap(el, opts) {
   opts = opts || {};
-  const c = opts.center || BAGUIO_CENTER;
+  // A requested centre outside Leonila Hill (for example an old Baguio-wide default) falls back to its middle
+  let c = opts.center || BAGUIO_CENTER;
+  if (!isInsideBaguio(c.lat, c.lng)) c = BAGUIO_CENTER;
   const map = L.map(el, {
     center: [Number(c.lat), Number(c.lng)],
-    zoom: opts.zoom || 15,
-    minZoom: opts.minZoom || 13,
+    zoom: Math.max(opts.zoom || 17, 15),
+    minZoom: 15,
     maxZoom: 19,
-    maxBounds: [[BAGUIO_BOUNDS.south, BAGUIO_BOUNDS.west], [BAGUIO_BOUNDS.north, BAGUIO_BOUNDS.east]],
     maxBoundsViscosity: 1.0
   });
   addBaseTiles(map);
+  _boundaryMaps.push(map);
+  _paintBoundary(map);
+  setTimeout(() => map.invalidateSize(), 200);
+  setTimeout(() => map.invalidateSize(), 500);
+  return map;
+}
 
-  // Hide everything that is not Baguio: a solid cover with a Baguio-shaped hole, plus a border line
+// Maps that were created, so they can be redrawn when the exact boundary arrives
+const _boundaryMaps = [];
+
+// Hide everything outside Leonila Hill: a solid cover with a hole in its shape, plus a border line
+function _paintBoundary(map) {
+  if (map._bgLayers) map._bgLayers.forEach(l => { try { map.removeLayer(l); } catch (e) {} });
+  map.setMaxBounds([[BAGUIO_BOUNDS.south, BAGUIO_BOUNDS.west], [BAGUIO_BOUNDS.north, BAGUIO_BOUNDS.east]]);
   const dark = document.documentElement.classList.contains('dark');
   const cover = [
     [BAGUIO_BOUNDS.south - 3, BAGUIO_BOUNDS.west - 3], [BAGUIO_BOUNDS.south - 3, BAGUIO_BOUNDS.east + 3],
     [BAGUIO_BOUNDS.north + 3, BAGUIO_BOUNDS.east + 3], [BAGUIO_BOUNDS.north + 3, BAGUIO_BOUNDS.west - 3]
   ];
   map.getContainer().style.background = dark ? '#0f172a' : '#e2e8f0';
-  L.polygon([cover, BAGUIO_RING], {
-    stroke: false, fillColor: dark ? '#0f172a' : '#e2e8f0', fillOpacity: 1, interactive: false
-  }).addTo(map);
-  L.polygon(BAGUIO_RING, {
-    color: '#2563eb', weight: 3, opacity: 0.9, fill: false, interactive: false
-  }).addTo(map);
-  setTimeout(() => map.invalidateSize(), 200);
-  setTimeout(() => map.invalidateSize(), 500);
-  return map;
+  map._bgLayers = [
+    L.polygon([cover, BAGUIO_RING], {
+      stroke: false, fillColor: dark ? '#0f172a' : '#e2e8f0', fillOpacity: 1, interactive: false
+    }).addTo(map),
+    L.polygon(BAGUIO_RING, {
+      color: '#2563eb', weight: 3, opacity: 0.9, fill: false, interactive: false
+    }).addTo(map)
+  ];
 }
+
+// ---------- Exact Leonila Hill boundary (loaded from OpenStreetMap, relation 15782294) ----------
+// The rough outline above is used until this arrives. Once loaded it is saved on the device,
+// so the next start already uses the exact shape (and it still works offline).
+const LEONILA_RELATION_ID = 15782294;
+const LEONILA_CACHE_KEY = 'bantayo-leonila-boundary-v1';
+
+function _useOutline(outline) {
+  BAGUIO_RING = _makeRing(outline);
+  BAGUIO_BOUNDS = _makeBounds(BAGUIO_RING);
+  _boundaryMaps.forEach(m => {
+    try { if (document.body.contains(m.getContainer())) _paintBoundary(m); } catch (e) {}
+  });
+}
+
+// Joins the boundary's separate line pieces end to end into one closed ring of [lat, lng] points
+function _stitchRing(ways) {
+  const segs = ways.filter(w => w.length > 1).map(w => w.slice());
+  if (!segs.length) return null;
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  let ring = segs.shift();
+  while (segs.length) {
+    const end = ring[ring.length - 1];
+    let joined = false;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (same(s[0], end)) { ring = ring.concat(s.slice(1)); segs.splice(i, 1); joined = true; break; }
+      if (same(s[s.length - 1], end)) { ring = ring.concat(s.slice(0, -1).reverse()); segs.splice(i, 1); joined = true; break; }
+    }
+    if (!joined) break;
+  }
+  if (ring.length < 4 || !same(ring[0], ring[ring.length - 1])) return null;
+  ring.pop();
+  return ring;
+}
+
+// Only accept a shape that really sits on Leonila Hill (guards against bad data)
+function _looksLikeLeonila(ring) {
+  return Array.isArray(ring) && ring.length >= 3 && ring.every(p =>
+    Math.abs(p[0] - BAGUIO_CENTER.lat) < 0.01 && Math.abs(p[1] - BAGUIO_CENTER.lng) < 0.01);
+}
+
+function _loadLeonilaBoundary() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LEONILA_CACHE_KEY) || 'null');
+    if (_looksLikeLeonila(saved)) _useOutline(saved);
+  } catch (e) {}
+
+  if (!navigator.onLine) return;
+  const query = '[out:json][timeout:25];relation(' + LEONILA_RELATION_ID + ');out geom;';
+  fetch('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query))
+    .then(r => r.json())
+    .then(data => {
+      const rel = data && data.elements && data.elements[0];
+      if (!rel || !rel.members) return;
+      const ways = rel.members
+        .filter(m => m.type === 'way' && m.role === 'outer' && m.geometry)
+        .map(m => m.geometry.map(p => [p.lat, p.lon]));
+      const ring = _stitchRing(ways);
+      if (!_looksLikeLeonila(ring)) return;
+      try { localStorage.setItem(LEONILA_CACHE_KEY, JSON.stringify(ring)); } catch (e) {}
+      _useOutline(ring);
+    })
+    .catch(() => { /* offline or blocked: the rough outline stays in use */ });
+}
+_loadLeonilaBoundary();
 
 // ---------- Directions (free OSRM routing on OpenStreetMap data) ----------
 let _dir = null;
